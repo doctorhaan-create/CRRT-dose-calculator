@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CVVHDF Setting Interpreter</title>
+<style>
+  :root{
+    --bg:#0e1620;
+    --panel:#161f2b;
+    --panel-border:#25313f;
+    --text:#e7edf3;
+    --text-dim:#8ea0b3;
+    --diffusion:#4fd1c5;
+    --convection:#f0a83c;
+    --pre:#7dd3fc;
+    --post:#fb923c;
+    --danger:#ef4444;
+    --warn:#fbbf24;
+    --safe:#34d399;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+    --sans: -apple-system, "Segoe UI", Roboto, "Malgun Gothic", sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; background:var(--bg); color:var(--text); font-family:var(--sans); padding:16px; padding-bottom:60px;}
+  .app{max-width:640px; margin:0 auto;}
+  header{margin-bottom:20px;}
+  header h1{font-size:1.3rem; margin:0 0 4px;}
+  header p{color:var(--text-dim); font-size:0.82rem; margin:0;}
+  .card{background:var(--panel); border:1px solid var(--panel-border); border-radius:12px; padding:16px; margin-bottom:14px;}
+  .card h2{font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-dim); margin:0 0 12px; font-weight:600;}
+  .row{display:flex; gap:12px; margin-bottom:12px;}
+  .field{flex:1;}
+  label{display:block; font-size:0.78rem; color:var(--text-dim); margin-bottom:4px;}
+  input[type=number]{width:100%; background:#0e1620; border:1px solid var(--panel-border); color:var(--text); font-family:var(--mono); font-size:0.95rem; padding:8px 10px; border-radius:8px;}
+  table.results{width:100%; border-collapse:collapse; font-size:0.85rem;}
+  table.results td{padding:6px 4px; border-bottom:1px solid var(--panel-border);}
+  table.results td.k{color:var(--text-dim);}
+  table.results td.v{text-align:right; font-family:var(--mono);}
+  .highlight{font-weight:700; color:var(--diffusion);}
+  .explain{background:#0e1620; border-left:3px solid var(--diffusion); padding:10px 12px; border-radius:6px; font-size:0.82rem; line-height:1.55; color:var(--text); margin-bottom:10px;}
+  .explain:last-child{margin-bottom:0;}
+  .explain.warn{border-left-color:var(--warn);}
+  .explain.danger{border-left-color:var(--danger);}
+  .explain.safe{border-left-color:var(--safe);}
+  .explain summary{cursor:pointer; list-style:none; display:flex; align-items:center; gap:6px; font-weight:600;}
+  .explain summary::-webkit-details-marker{display:none;}
+  .explain summary::before{content:'▸'; font-size:0.7rem; color:var(--text-dim); transition:transform 0.15s;}
+  .explain details[open] summary::before{transform:rotate(90deg);}
+  .explain .detail{margin-top:6px; font-weight:400;}
+  .explain .summaryLine{font-weight:600;}
+  .explain .tag{display:block; font-size:0.68rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-dim); margin-bottom:3px;}
+  .gaugeWrap{display:flex; flex-direction:column; align-items:center; margin:6px 0 10px;}
+  .gauge{position:relative; width:200px; height:104px; overflow:hidden;}
+  .gaugeBg{position:absolute; top:0; left:0; width:200px; height:200px; border-radius:50%; background: conic-gradient(from 180deg, var(--safe) 0% 50%, var(--warn) 50% 56.25%, var(--danger) 56.25% 100%);}
+  .gaugeMask{position:absolute; top:14px; left:14px; width:172px; height:172px; border-radius:50%; background:var(--panel);}
+  .needle{position:absolute; bottom:0; left:100px; width:2px; height:88px; background:var(--text); transform-origin:bottom center; transform:rotate(-90deg); transition:transform 0.15s ease;}
+  .needleHub{position:absolute; bottom:-5px; left:94px; width:12px; height:12px; border-radius:50%; background:var(--text);}
+  .gaugeValue{font-family:var(--mono); font-size:1.4rem; margin-top:4px;}
+  .gaugeCaption{font-size:0.72rem; color:var(--text-dim);}
+  .toggleRow{display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;}
+  .switch{position:relative; width:38px; height:22px;}
+  .switch input{opacity:0; width:0; height:0;}
+  .slider-toggle{position:absolute; cursor:pointer; inset:0; background:#2a3644; border-radius:999px; transition:0.2s;}
+  .slider-toggle:before{content:""; position:absolute; height:16px; width:16px; left:3px; top:3px; background:white; border-radius:50%; transition:0.2s;}
+  input:checked + .slider-toggle{background:var(--diffusion);}
+  input:checked + .slider-toggle:before{transform:translateX(16px);}
+  .hidden{display:none;}
+  .note{font-size:0.72rem; color:var(--text-dim); margin-top:6px;}
+  .summaryBox{background:#0e1620; border:1px solid var(--panel-border); border-radius:8px; padding:12px 14px;}
+  .summaryBox ul{margin:0; padding-left:18px; font-size:0.85rem; line-height:1.7;}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>CVVHDF Setting Interpreter</h1>
+    <p>현재 CRRT 설정값을 입력하면 dose 적정성과 세팅이 시사하는 임상적 의미를 해석합니다</p>
+    <p class="note" style="margin-top:6px;">FF = Filtration Fraction(여과분획), UF = Ultrafiltration(한외여과·수분제거)</p>
+    <p class="note" style="margin-top:8px;"><a href="./" style="color:var(--diffusion);">목표 용량으로 세팅 계산하기 (Dose Calculator) ›</a></p>
+  </header>
+
+  <div class="card">
+    <h2>현재 Circuit 설정값</h2>
+    <div class="field">
+      <label>장비</label>
+      <select id="machine" style="width:100%; background:#0e1620; border:1px solid var(--panel-border); color:var(--text); font-family:var(--mono); font-size:0.95rem; padding:8px 10px; border-radius:8px;">
+        <option value="prisma" selected>Prisma Flex / PrisMax</option>
+        <option value="fmc">FMC (Fresenius multiFiltrate)</option>
+      </select>
+    </div>
+    <div class="row">
+      <div class="field"><label>체중 (kg)</label><input type="number" id="weight" value="70" min="20" max="200" step="0.5"></div>
+      <div class="field"><label>Hematocrit (%)</label><input type="number" id="hct" value="30" min="15" max="55" step="1"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Blood flow (Qb, mL/min)</label><input type="number" id="qb" value="100" min="50" max="350" step="5"></div>
+      <div class="field"><label>Dialysate (Qd, mL/hr)</label><input type="number" id="qd" value="1000" min="0" max="4000" step="10"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Pre-replacement (mL/hr)</label><input type="number" id="qpre" value="1000" min="0" max="4000" step="10"></div>
+      <div class="field"><label>Post-replacement (mL/hr)</label><input type="number" id="qpost" value="0" min="0" max="4000" step="10"></div>
+    </div>
+    <div class="row">
+      <div class="field" id="pbpField"><label>PBP - Pre-blood pump (mL/hr)</label><input type="number" id="qpbp" value="0" min="0" max="2000" step="10"></div>
+      <div class="field"><label>Net UF 목표 (수분제거량, mL/hr)</label><input type="number" id="qnet" value="100" min="0" max="500" step="10"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Downtime (최근 24시간 중, 시간)</label><input type="number" id="downtimeHr" value="4" min="0" max="12" step="0.5"></div>
+      <div class="field"><label>기계 표시 Effluent (선택, 확인용)</label><input type="number" id="effluentCheck" value="" min="0" max="6000" step="10"></div>
+    </div>
+    <div class="field">
+      <label>항응고 전략</label>
+      <select id="anticoag" style="width:100%; background:#0e1620; border:1px solid var(--panel-border); color:var(--text); font-family:var(--mono); font-size:0.95rem; padding:8px 10px; border-radius:8px;">
+        <option value="futhan" selected>FUTHAN (Nafamostat)</option>
+        <option value="heparin">Heparin</option>
+        <option value="none">없음 (무항응고)</option>
+      </select>
+    </div>
+    <div class="note">총 Effluent = Qd + Pre + Post + PBP(Prisma 계열) + Net UF로 자동 계산됩니다. Dose는 이 총 Effluent를 체중으로 나눈 값입니다. PBP는 filter 진입 전(blood pump 앞) 희석이라 FF·effective dose 계산에 pre-dilution과 동일하게 반영됩니다. 기계 표시값을 알고 있다면 확인용 필드에 넣어 불일치 여부를 대조할 수 있습니다.</div>
+  </div>
+
+  <div class="card">
+    <h2>파생값</h2>
+    <table class="results">
+      <tr><td class="k">현재 Dose (총 effluent 기준, prescribed)</td><td class="v highlight" id="rDose">-- mL/kg/hr</td></tr>
+      <tr><td class="k">예상 Delivered dose (희석·downtime 반영)</td><td class="v" id="rDelivered">-- mL/kg/hr</td></tr>
+      <tr><td class="k">Pre-dilution 보정 Effective dose</td><td class="v" id="rEffDose">-- mL/kg/hr</td></tr>
+      <tr><td class="k">Net UF (체중당)</td><td class="v" id="rNetUFkg">-- mL/kg/hr</td></tr>
+      <tr><td class="k">PBP (Pre-blood pump)</td><td class="v" id="rPbp">-- mL/hr</td></tr>
+      <tr><td class="k">총 Effluent (계산됨)</td><td class="v" id="rTotalEff">-- mL/hr</td></tr>
+      <tr><td class="k">Qd : Qrepl 비율</td><td class="v" id="rQdRatio">-- : --</td></tr>
+      <tr><td class="k">Pre : Post 비율</td><td class="v" id="rPreRatio">-- : --</td></tr>
+      <tr><td class="k">Filtration Fraction (FF, 여과분획)</td><td class="v" id="rFF">--%</td></tr>
+    </table>
+    <div class="gaugeWrap">
+      <div class="gauge">
+        <div class="gaugeBg"></div>
+        <div class="gaugeMask"></div>
+        <div class="needle" id="needle"></div>
+        <div class="needleHub"></div>
+      </div>
+      <div class="gaugeValue" id="ffVal">--%</div>
+      <div class="gaugeCaption">Filtration Fraction (FF, 여과분획) — 안전기준 &le;25%</div>
+    </div>
+    <div id="validationMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>세팅 해석</h2>
+    <div id="doseExplain" class="explain"></div>
+    <div id="downtimeExplain" class="explain"></div>
+    <div id="ffExplain" class="explain"></div>
+    <div id="qdExplain" class="explain"></div>
+    <div id="preExplain" class="explain"></div>
+    <div id="netExplain" class="explain"></div>
+    <div id="anticoagExplain" class="explain"></div>
+  </div>
+
+  <div class="card">
+    <h2>종합 소견</h2>
+    <div class="summaryBox">
+      <ul id="summaryList"></ul>
+    </div>
+    <div class="note">아래 소견은 세팅 조합이 일반적으로 시사하는 방향성에 대한 참고이며, 실제 임상 판단은 환자 상태 전반을 고려해 담당의가 하는 것입니다.</div>
+  </div>
+</div>
+
+<script>
+function $(id){return document.getElementById(id);}
+function num(id){return parseFloat($(id).value)||0;}
+
+$('anticoag').addEventListener('change', recalc);
+$('machine').addEventListener('change', ()=>{
+  $('pbpField').classList.toggle('hidden', $('machine').value!=='prisma');
+  recalc();
+});
+['weight','hct','qb','qd','qpre','qpost','qnet','qpbp','downtimeHr','effluentCheck'].forEach(id=>{
+  $(id).addEventListener('input', recalc);
+});
+
+function downtimeExplain(hr){
+  const pct = ((hr/24)*100).toFixed(0);
+  if(hr<=2) return {cls:'safe', label:'Downtime 일반 범위',
+    text:`Downtime ${hr}시간(약 ${pct}%) — 성인 중환자의 일반적인 CRRT 가동 중단 시간(하루 평균 약 0.7–2시간, 24시간의 약 3–8%) 범위 내입니다.`};
+  if(hr<4) return {cls:'warn', label:'Downtime 일반 범위 초과',
+    text:`Downtime ${hr}시간(약 ${pct}%) — 일반적 범위(0.7–2시간)보다 깁니다. 아직 위험 임계값(4시간, 약 17%) 미만이지만 반복되는 원인(필터 교체 빈도, 이송, 시술 등)을 확인하는 것이 좋습니다.`};
+  return {cls:'danger', label:'Downtime 위험 임계값 초과',
+    text:`Downtime ${hr}시간(약 ${pct}%) — 하루 4시간(약 17%) 이상으로, 체액 및 전해질 조절에 실패할 위험이 커지는 구간입니다. Downtime 원인을 파악하고 줄이는 것이 우선입니다.`};
+}
+
+function doseBand(dose, deliveredDose, downtimeHr){
+  const dtNote = ` (희석과 24시간 중 ${downtimeHr}시간 downtime 반영 시 delivered dose 약 ${deliveredDose.toFixed(1)} mL/kg/hr)`;
+  if(dose<15) return {level:'매우 낮음', cls:'warn', label:'Dose 매우 낮음',
+    text:`Prescribed dose ${dose.toFixed(1)} mL/kg/hr — KDIGO 표준(20–25)보다 상당히 낮습니다.${dtNote} downtime을 감안해도 delivered dose가 표준에 못 미친다면, 신기능 회복 목적의 weaning 단계이거나 CRRT 중단을 준비하는 세팅일 가능성이 있습니다. 급성기 AKI 치료 목적이라면 dose 미달로 판단해 상향을 검토해야 합니다.`};
+  if(dose<20) return {level:'낮은 편', cls:'warn', label:'Dose 낮은 편',
+    text:`Prescribed dose ${dose.toFixed(1)} mL/kg/hr — 표준 범위(20–25) 하단 아래입니다.${dtNote} 급성기 치료 중이라면 상향 여지를 검토하는 것이 좋습니다.`};
+  if(dose<=25) return {level:'표준', cls:'safe', label:'Dose 표준 범위',
+    text:`Prescribed dose ${dose.toFixed(1)} mL/kg/hr — KDIGO 2012 표준 권장 범위(20–25) 내에 있습니다.${dtNote} 필터 교체·알람 등으로 실제 가동이 멈추는 시간이 잦다면(예: 하루 4-6시간 이상), delivered가 20–25에 들어오도록 prescribed를 다소 상향해두는 것도 흔한 전략입니다.`};
+  if(dose<=35) return {level:'표준 상단', cls:'safe', label:'Dose 표준 상단 — 실무에서 흔히 사용',
+    text:`Prescribed dose ${dose.toFixed(1)} mL/kg/hr — 많은 기관에서 downtime 보정이나 institution protocol에 따라 실무적으로 흔히 사용하는 범위입니다.${dtNote} KDIGO core 권장치(20–25)보다는 높지만, ATN trial의 intensive arm(35)·RENAL trial의 intensive arm(40)과 겹치는 수준으로 임상에서 흔히 쓰입니다. 다만 두 trial 모두 이 수준에서 표준 대비 추가 생존이득은 보이지 않았습니다.`};
+  if(dose<=40) return {level:'표준 이상', cls:'warn', label:'Dose 35 초과 — 이유 확인 필요',
+    text:`Prescribed dose ${dose.toFixed(1)} mL/kg/hr — 표준적으로 흔히 쓰이는 상한(35)을 넘어섰습니다.${dtNote} 이는 두 가지로 해석될 수 있습니다: ① 중증 패혈증·hypercatabolic state·급성 고칼륨혈증/TLS 교정 등 특수 적응증으로 실제 dose를 높인 경우, ② 필터 교체·시술·이동 등으로 하루 중 못 돌리는 시간이 있어 그만큼을 미리 보정해 prescribed를 높게 잡은 경우. Delivered dose가 20–25 근처라면 ②(downtime 보정) 가능성이 높고, delivered도 30을 크게 넘는다면 ①의 의도적 상향인지 재확인이 필요합니다.`};
+  return {level:'High-intensity', cls:'danger', label:'High-intensity — 근거 재확인 필요',
+    text:`Prescribed dose ${dose.toFixed(1)} mL/kg/hr — ATN(35)/RENAL(40) trial의 intensive arm 수준을 넘어서는 범위로, 생존이득 근거 없이 filter 소모·저인산혈증 등 부작용만 늘어날 가능성이 큽니다.${dtNote} downtime 보정을 감안해도 delivered dose가 여전히 이 수준을 웃돈다면, 특별한 근거(중독물질 제거 등) 없이 지속되고 있는지 확인이 필요합니다.`};
+}
+
+function ffExplain(ff, qbMin){
+  if(ff>0.25) return {cls:'danger', label:`FF ${(ff*100).toFixed(1)}% — 안전기준(25%) 초과`,
+    text:`Filter clotting 위험이 높은 세팅입니다. Qb를 약 ${Math.round(qbMin)} mL/min 이상으로 올리거나 pre-dilution 비중을 늘리는 조정이 필요합니다.`};
+  return {cls:'safe', label:`FF ${(ff*100).toFixed(1)}% — 안전 범위`,
+    text:`현재 세팅은 filter clotting 위험이 낮은 편입니다.`};
+}
+
+function qdExplainText(qdRatioPct, ff){
+  const note = ' 참고: 이 비율 자체가 convection 절대량을 정하는 변수는 아닙니다 — 같은 총 dose 안에서 diffusion·convection 몫을 나누는 것이며, convection을 극대화하려면 오히려 Qrepl 비중을 최대로 높이는 쪽(순수 CVVH에 가깝게)이 맞습니다.';
+  if(qdRatioPct>=60) return {cls:'safe', label:'확산 우세',
+    text:`Qd 비중이 높은 확산(diffusion) 우세 세팅입니다(예: 2:1, 3:1) — replacement 비중이 낮아 FF가 낮게 유지되어 filter 보호에 유리하며, dose는 diffusion으로 유지할 수 있습니다. 응고장애·출혈 위험 환자나 단순 azotemia 조절 목적과 부합할 수 있습니다.`+note};
+  if(qdRatioPct<=40) return {cls: ff>0.25?'danger':'safe', label:'대류 우세',
+    text:`Qrepl 비중이 높은 대류(convection) 우세 세팅입니다 — 사이토카인·myoglobin 등 middle molecule 제거가 필요한 상황(패혈증, 횡문근융해 등)에서 흔히 사용되지만, FF가 상승해 filter 부담이 커집니다.`+note};
+  return {cls:'safe', label:'균형',
+    text:`Qd:Qrepl이 1:1로 균형 잡힌 세팅입니다 — diffusion·convection 이득을 절반씩 가져가는 절충형 default이며, "convection 최대화" 지점은 아닙니다.`+note};
+}
+
+function preExplainText(preRatioPct, totalReplPerKg, effDose, dose, Qpbp){
+  const diff = (dose-effDose).toFixed(1);
+  let volNote = '';
+  if(totalReplPerKg>=15){
+    volNote = ` 또한 총 replacement 볼륨 자체가 커서(${totalReplPerKg.toFixed(1)} mL/kg/hr) 대류를 통한 전해질·중분자 제거량이 절대적으로 많은 세팅입니다.`;
+  }
+  const pbpNote = Qpbp>0 ? ` PBP(${Qpbp.toFixed(0)} mL/hr)가 blood pump 앞에서 추가로 희석시키고 있어 pre-dilution과 같은 방향으로 FF를 더 낮추고 clearance 효율도 더 떨어뜨립니다(위 effective dose에 반영됨).` : '';
+  if(preRatioPct>=70) return {cls:'safe', label:'Pre-dilution 우세 — 임상에서 흔한 표준 세팅',
+    text:`임상에서 실제로 가장 흔히 쓰이는 세팅입니다(pre 100% 또는 9:1 정도). 필터 진입 전 혈액이 희석되어 FF가 낮아지고 filter 수명 연장에 유리합니다. 다만 희석으로 인해 clearance 효율이 떨어져 effective dose가 prescribed 대비 약 ${diff} mL/kg/hr 낮게 계산됩니다.${volNote}${pbpNote}`};
+  if(preRatioPct<=40) return {cls:'warn', label:'Post-dilution 우세 — 예외적인 세팅',
+    text:`Post 비중이 높은 것은 임상에서 흔치 않은 예외적인 세팅입니다. 희석 없이 filter를 통과해 clearance 효율은 최대이지만 FF가 그대로 반영되어 filter 부담이 커집니다.${volNote}${pbpNote} 항응고가 매우 안정적이고 clearance 효율을 우선해야 할 특별한 이유가 있는지 확인해보세요.`};
+  return {cls:'warn', label:'Pre/Post 혼합 — 다소 흔치 않은 배분',
+    text:`Pre 비중이 70% 미만으로, 임상에서 흔한 pre 우세(100% 또는 9:1) 세팅보다는 post 비중이 다소 높은 편입니다.${volNote}${pbpNote} Clearance 효율을 일부 우선시하려는 의도인지 확인해보세요.`};
+}
+
+function netExplainText(netPerKg){
+  if(netPerKg<=0.3) return {cls:'safe', label:'수분제거 최소',
+    text:`Net UF가 체중당 ${netPerKg.toFixed(2)} mL/kg/hr로 거의 없습니다 — fluid balance를 neutral로 유지하는 목적이거나, 이미 목표 negative balance를 달성한 뒤 유지 단계에 있는 세팅과 부합할 수 있습니다.`};
+  if(netPerKg<=1.5) return {cls:'safe', label:'보통 수준',
+    text:`Net UF가 체중당 ${netPerKg.toFixed(2)} mL/kg/hr로 보통 수준의 수분제거가 이루어지고 있습니다.`};
+  return {cls:'warn', label:'적극적 수분제거',
+    text:`Net UF가 체중당 ${netPerKg.toFixed(2)} mL/kg/hr로 적극적인 수준입니다 — 폐부종/volume overload 교정이 주요 목적인 세팅일 가능성이 있으며, 혈역학적 tolerance(혈압, 관류) 모니터링이 특히 중요합니다.`};
+}
+
+function anticoagExplain(strategy){
+  if(strategy==='futhan') return {cls:'safe', label:'FUTHAN(Nafamostat)',
+    text:'반감기가 짧고 국소작용 위주로 국내에서 가장 흔히 쓰이는 CRRT 항응고 전략입니다. 출혈 위험이 있는 환자에서도 비교적 안전하며, syringe pump 주입량은 소량이라 유량 계산에 영향을 주지 않습니다.'};
+  if(strategy==='heparin') return {cls:'warn', label:'Heparin',
+    text:'전신 항응고 효과가 있어 filter 수명에는 유리하지만 출혈 위험 환자에서는 주의가 필요합니다. Syringe pump 주입량은 유량 계산에 영향을 줄 만큼 크지 않습니다.'};
+  return {cls:'warn', label:'무항응고',
+    text:'Filter clotting 위험이 가장 높은 전략입니다. 현재 FF가 보수적으로(20% 이하) 유지되고 있는지, pre-dilution 비중이 충분한지 확인이 특히 중요합니다.'};
+}
+
+function renderExplain(el, info, prefix){
+  const summary = prefix ? `${prefix} · ${info.label}` : info.label;
+  el.className = 'explain '+info.cls;
+  el.innerHTML = `<details><summary><span class="summaryLine">${summary}</span></summary><div class="detail">${info.text}</div></details>`;
+}
+
+function recalc(){
+  const BW = num('weight');
+  const Hct = num('hct')/100;
+  const Qb = num('qb');
+  const Qd = num('qd');
+  const Qpre = num('qpre');
+  const Qpost = num('qpost');
+  const Qnet = num('qnet');
+  const anticoag = $('anticoag').value;
+  const machine = $('machine').value;
+  const Qpbp = machine==='prisma' ? num('qpbp') : 0;
+
+  const QreplTotal = Qpre+Qpost;
+  const Effluent = Qd+QreplTotal+Qpbp+Qnet;
+
+  const validationEl = $('validationMsg');
+  const effluentCheckRaw = $('effluentCheck').value;
+  if(effluentCheckRaw!==''){
+    const effluentCheck = parseFloat(effluentCheckRaw)||0;
+    if(Math.abs(effluentCheck-Effluent)>50){
+      validationEl.innerHTML = `<div class="explain danger"><span class="tag">불일치 확인</span>계산된 Effluent(${Effluent.toFixed(0)} mL/hr)와 기계 표시값(${effluentCheck.toFixed(0)} mL/hr)이 ${Math.abs(effluentCheck-Effluent).toFixed(0)} mL/hr 차이납니다. 입력값이나 기계 세팅을 다시 확인해주세요.</div>`;
+    } else {
+      validationEl.innerHTML = '';
+    }
+  } else {
+    validationEl.innerHTML = '';
+  }
+  const NetUFforCalc = Qnet;
+
+  const dose = BW>0 ? Effluent/BW : 0; // 총 effluent 기준
+  const downtimeHr = num('downtimeHr');
+  const downtimePct = (downtimeHr/24)*100;
+  const Qp_hr = Qb*60*(1-Hct);
+  const UFR = QreplTotal+Qpbp+NetUFforCalc;
+  const FF = (Qp_hr+Qpre+Qpbp)>0 ? UFR/(Qp_hr+Qpre+Qpbp) : 0;
+  const correction = (Qp_hr+Qpre+Qpbp)>0 ? Qp_hr/(Qp_hr+Qpre+Qpbp) : 1;
+  // 희석된 혈액이 필터를 지나므로 확산·대류 모두에 희석 보정 적용
+  const effDose = dose*correction;
+  const deliveredDose = effDose*(24-downtimeHr)/24;
+  const QbMin = ((UFR/0.25)-Qpre-Qpbp)/(60*(1-Hct));
+
+  const qdRatioPct = (Qd+QreplTotal)>0 ? (Qd/(Qd+QreplTotal))*100 : 0;
+  const preRatioPct = QreplTotal>0 ? (Qpre/QreplTotal)*100 : 0;
+  const netPerKg = BW>0 ? NetUFforCalc/BW : 0;
+  const replPerKg = BW>0 ? QreplTotal/BW : 0;
+
+  $('rDose').textContent = dose.toFixed(1)+' mL/kg/hr';
+  $('rDelivered').textContent = deliveredDose.toFixed(1)+' mL/kg/hr';
+  $('rEffDose').textContent = effDose.toFixed(1)+' mL/kg/hr';
+  $('rNetUFkg').textContent = netPerKg.toFixed(2)+' mL/kg/hr';
+  $('rPbp').textContent = Qpbp.toFixed(0)+' mL/hr'+(machine==='prisma'?'':' (해당없음)');
+  $('rTotalEff').textContent = Effluent.toFixed(0)+' mL/hr';
+  $('rQdRatio').textContent = qdRatioPct.toFixed(0)+' : '+(100-qdRatioPct).toFixed(0);
+  $('rPreRatio').textContent = QreplTotal===0 ? '해당없음' : preRatioPct.toFixed(0)+' : '+(100-preRatioPct).toFixed(0);
+  $('rFF').textContent = (FF*100).toFixed(1)+'%';
+
+  const ffClamped = Math.min(FF, 0.4);
+  const angle = (ffClamped/0.4)*180-90;
+  $('needle').style.transform = `rotate(${angle}deg)`;
+  $('ffVal').textContent = (FF*100).toFixed(1)+'%';
+
+  const band = doseBand(dose, deliveredDose, downtimeHr);
+  renderExplain($('doseExplain'), band);
+
+  const dtInfo = downtimeExplain(downtimeHr);
+  renderExplain($('downtimeExplain'), dtInfo);
+
+  const ffInfo = ffExplain(FF, QbMin);
+  renderExplain($('ffExplain'), ffInfo);
+
+  const qdInfo = qdExplainText(qdRatioPct, FF);
+  renderExplain($('qdExplain'), qdInfo);
+
+  const preInfo = QreplTotal===0 ? {cls:'safe', label:'치환액 없음 — pre/post 해당없음', text:'치환액이 0이라 pre/post 배분은 해당되지 않습니다. 제거는 투석액(확산) 위주로 이루어집니다.'} : preExplainText(preRatioPct, replPerKg, effDose, dose, Qpbp);
+  renderExplain($('preExplain'), preInfo);
+
+  const netInfo = netExplainText(netPerKg);
+  renderExplain($('netExplain'), netInfo);
+
+  const acInfo = anticoagExplain(anticoag);
+  renderExplain($('anticoagExplain'), acInfo);
+
+  // 종합 소견
+  const summary = [];
+  if(downtimeHr>=4){
+    summary.push(`Downtime이 하루 ${downtimeHr}시간(위험 임계값 4시간, 약 17% 이상)으로, <b>체액·전해질 조절 실패 위험이 높은 상태</b>입니다 — downtime 원인 확인이 우선입니다.`);
+  }
+  if(dose<18 && netPerKg<0.5 && FF<=0.25){
+    summary.push('Dose와 수분제거량이 모두 낮은 편으로, <b>weaning 또는 회복기 유지 단계</b> 세팅과 부합할 수 있습니다.');
+  }
+  if(dose>35 && dose<=40 && deliveredDose>=20 && deliveredDose<=25){
+    summary.push(`Prescribed dose는 표준 이상이지만, 희석과 24시간 중 ${downtimeHr}시간 downtime을 반영하면 delivered dose가 표준 범위(20–25)에 들어옵니다 — <b>downtime 보정을 위해 prescribed를 의도적으로 높인 세팅</b>일 가능성이 있습니다.`);
+  }
+  if(netPerKg>1.5){
+    summary.push('Net UF가 높아 <b>적극적 fluid removal이 주 목적</b>인 세팅으로 보입니다.');
+  }
+  if(preRatioPct>=60 && FF<=0.2){
+    summary.push('Pre-dilution 비중이 높고 FF가 낮게 유지되고 있어 <b>filter 수명 연장을 우선한 전략</b>으로 해석됩니다.');
+  }
+  if(preRatioPct<=40 && replPerKg>=15){
+    summary.push('Post-dilution 비중이 높고 총 replacement 볼륨이 커서 <b>전해질/중분자 제거 효율을 우선한 세팅</b>으로 보입니다.');
+  }
+  if(FF>0.25){
+    summary.push('FF가 25%를 초과해 <b>filter clotting 위험이 있는 상태</b>이므로 우선 조정이 필요합니다.');
+  }
+  if(dose>=20 && dose<=35 && FF<=0.25 && netPerKg<=1.5 && downtimeHr<4){
+    summary.push('전반적으로 <b>표준적이고 균형 잡힌 AKI 치료 세팅</b>입니다.');
+  }
+  if(summary.length===0){
+    summary.push('현재 조합은 뚜렷한 특정 패턴보다는 <b>개별 파라미터별로 조정된 세팅</b>으로 보입니다. 위 항목별 해석을 참고하세요.');
+  }
+  $('summaryList').innerHTML = summary.map(s=>`<li>${s}</li>`).join('');
+}
+
+recalc();
+</script>
+</body>
+</html>
